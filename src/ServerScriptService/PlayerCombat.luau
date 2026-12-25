@@ -103,6 +103,15 @@ local HOLD_POSE_FADE_TIME = 0.15
 -- frame, the Setup_Bow Heartbeat clamps TimePosition to Length minus this
 -- cushion and freezes playback until release.
 local FIRE_TRACK_HOLD_EPSILON = 0.03
+-- Animation event (marker) to place on a bow's draw clip in the Animation Editor, on
+-- the frame where the arrow is set on the string. Before it the string stays at rest
+-- and the arrow is only in the hand; after it the string follows the hand.
+local ARROW_NOCK_MARKER = "ArrowNock"
+-- Used until the marker has been seen: how far through the clip to nock (0-1).
+local DEFAULT_NOCK_FRACTION = 0.5
+-- How long the string takes to reach the hand once nocked, to hide any small gap.
+local NOCK_BLEND_TIME = 0.1
+local fire_nock_times = {} -- [weapon_model_name] = marker's time in the draw clip, learned when it's first reached
 local loaded_swing_tracks = {} -- [player] = {[weapon_model_name] = AnimationTrack}
 local loaded_fire_tracks = {} -- [player] = {[weapon_model_name] = AnimationTrack} -- see Get_Fire_Track/WEAPON_FIRE_ANIMATIONS
 local loaded_hold_tracks = {} -- [player] = {[weapon_model_name] = {Idle=, Move=, Block=}}
@@ -160,6 +169,12 @@ local function Get_Fire_Track(player, character, weapon_model_name)
 	animation.AnimationId = anim_id
 	local track = humanoid:LoadAnimation(animation)
 	track.Priority = Enum.AnimationPriority.Action2
+	track:GetMarkerReachedSignal(ARROW_NOCK_MARKER):Connect(function()
+		if not fire_nock_times[weapon_model_name] then
+			fire_nock_times[weapon_model_name] = track.TimePosition
+			print(("[NockDebug] %s: found the %s marker at %.2fs of a %.2fs clip"):format(weapon_model_name, ARROW_NOCK_MARKER, track.TimePosition, track.Length)) -- temporary, remove once confirmed
+		end
+	end)
 	loaded_fire_tracks[player][weapon_model_name] = track
 	return track
 end
@@ -223,8 +238,8 @@ end
 -- accuracy all scale with it (see Fire_Projectile).
 -- Visuals are procedural, since animations can't resize parts:
 -- - "stretch" (bow): each string keeps its modeled look at rest, then swings and
---   stretches from its fixed tip Attachment to a draw point that slides from the
---   nock toward the drawing hand.
+--   stretches from its fixed tip Attachment to the drawing hand once the arrow is
+--   nocked (see ARROW_NOCK_MARKER).
 -- - "spin" (sling): the pouch/cord assembly orbits the hand, speeding up with
 --   the draw.
 -- Tracked parts must not be welded inside the model in Studio; Strip_Rigid_Constraints
@@ -337,9 +352,6 @@ local function Capture_String_Rest(weapon_model_name, bow_data)
 				direction = tip_to_nock.Unit,
 				length = tip_to_nock.Magnitude,
 			}
-			local box_axis = rest_cframe:VectorToWorldSpace(Vector3.FromAxis(Enum.Axis[Get_Long_Axis(part.Size)]))
-			local skew = math.deg(math.acos(math.clamp(math.abs(box_axis:Dot(tip_to_nock.Unit)), 0, 1)))
-			print(("[BowDebug] %s %s: size %s, box is %.0f degrees off the tip-to-nock line, center is %.2f studs from that line's middle"):format(weapon_model_name, tracked_name, tostring(part.Size), skew, (rest_cframe.Position - (tip.Position + nock.Position) / 2).Magnitude)) -- temporary, remove once confirmed
 		end
 	end
 	return rest_info
@@ -555,6 +567,20 @@ local function Setup_Bow(player, character, weapon_model_name, bow_data)
 				draw_state.fire_track_held = true
 			end
 		end
+		-- Nock the arrow once the draw clip reaches the marker's time. A weapon with no
+		-- draw clip nocks straight away.
+		if draw_state and draw_state.drawing and not draw_state.nocked_at then
+			local track = draw_state.fire_track
+			if not track then
+				draw_state.nocked_at = os.clock()
+			elseif track.Length > 0 then
+				local marker_time = fire_nock_times[weapon_model_name]
+				if track.TimePosition >= (marker_time or track.Length * DEFAULT_NOCK_FRACTION) then
+					draw_state.nocked_at = os.clock()
+					print(("[NockDebug] %s: %s nocked at %.2fs of a %.2fs clip, using %s"):format(player.Name, weapon_model_name, track.TimePosition, track.Length, marker_time and "the marker" or "the halfway fallback")) -- temporary, remove once confirmed
+				end
+			end
+		end
 		if bow_data.VisualStyle == "spin" then
 			-- Sling wind-up: spin_angle grows each tick at a speed that ramps with the draw
 			-- fraction and resets when drawing stops. Rotating the rest pose around the pivot
@@ -576,12 +602,16 @@ local function Setup_Bow(player, character, weapon_model_name, bow_data)
 				end
 			end
 		elseif nock_rest_attachment then
-			-- draw_point is shared by both strings and the arrow's nock: the nock Attachment
-			-- at rest, sliding toward the drawing hand as the fraction rises. Everything
-			-- here is relative to pivot_part, since it feeds the welds' C0.
+			-- arrow_point is the arrow's nock end: always in the drawing hand. draw_point is
+			-- where the strings meet: the nock Attachment at rest, then the hand once the
+			-- arrow is nocked. Both are relative to pivot_part, since they feed the welds' C0.
 			local draw_point = nock_rest_attachment.Position
+			local arrow_point = draw_point
 			if draw_hand and draw_hand.Parent then
-				draw_point = draw_point:Lerp(pivot_part.CFrame:PointToObjectSpace(draw_hand.Position), fraction)
+				arrow_point = pivot_part.CFrame:PointToObjectSpace(draw_hand.Position)
+				if draw_state and draw_state.drawing and draw_state.nocked_at then
+					draw_point = draw_point:Lerp(arrow_point, math.min((os.clock() - draw_state.nocked_at) / NOCK_BLEND_TIME, 1))
+				end
 			end
 			if string_tip_attachments then
 				for tracked_name, tip_attachment in pairs(string_tip_attachments) do
@@ -601,8 +631,9 @@ local function Setup_Bow(player, character, weapon_model_name, bow_data)
 			end
 			-- Read from draw_state each frame: a draw-spawned arrow is a new Instance each draw.
 			if draw_state and draw_state.projectile_weld and draw_state.arrow_local_offset then
-				-- Arrow keeps the nock Attachment's rotation and only slides back with the string.
-				draw_state.projectile_weld.C0 = CFrame.new(draw_point) * nock_rest_attachment.CFrame.Rotation * CFrame.new(-draw_state.arrow_local_offset)
+				-- Arrow keeps the nock Attachment's rotation, so it stays parallel to the aim. An
+				-- arrow that's always on the bow sits on the string while not drawing.
+				draw_state.projectile_weld.C0 = CFrame.new(draw_state.drawing and arrow_point or draw_point) * nock_rest_attachment.CFrame.Rotation * CFrame.new(-draw_state.arrow_local_offset)
 			end
 		end
 	end)
@@ -767,6 +798,7 @@ function PlayerCombat.start_draw(player)
 	end
 	draw_state.drawing = true
 	draw_state.draw_start_time = os.clock()
+	draw_state.nocked_at = nil -- set by Setup_Bow's loop when the arrow goes on the string
 	draw_state.spin_angle = 0 -- sling only
 	-- Start the draw clip on button-down.
 	local character = player.Character
@@ -774,6 +806,7 @@ function PlayerCombat.start_draw(player)
 		local fire_track = Get_Fire_Track(player, character, weapon_data.WeaponModel)
 		if fire_track then
 			fire_track:Play()
+			fire_track.TimePosition = 0 -- a quick re-draw can catch the last clip still finishing
 			-- Read by the hold-last-frame logic in Setup_Bow; cleared in release_draw.
 			draw_state.fire_track = fire_track
 			draw_state.fire_track_held = false
@@ -787,7 +820,6 @@ function PlayerCombat.start_draw(player)
 		MinConeAngle = bow_data.MinConeAngle,
 		MaxConeAngle = bow_data.MaxConeAngle,
 	})
-	print(("[BowDebug] %s: draw started with %s"):format(player.Name, tostring(weapon_data.WeaponModel))) -- temporary, remove once confirmed
 	return true
 end
 function PlayerCombat.release_draw(player)
@@ -812,7 +844,6 @@ function PlayerCombat.release_draw(player)
 		draw_state.fire_track = nil
 		draw_state.fire_track_held = nil
 	end
-	print(("[BowDebug] %s: released at %.0f%% draw"):format(player.Name, fraction * 100)) -- temporary, remove once confirmed
 	return true, fraction
 end
 -- Default walk/run tracks blend continuously over a speed range, so instead of
