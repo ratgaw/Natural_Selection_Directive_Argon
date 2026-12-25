@@ -2,7 +2,6 @@
 -- Anyone can pick up any dropped item.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
-local ServerStorage = game:GetService("ServerStorage")
 local inventory_updated = ReplicatedStorage:WaitForChild("InventoryUpdated")
 local PlayerInventory = require(ServerScriptService:WaitForChild("PlayerInventory"))
 local PlayerEquipment = require(ServerScriptService:WaitForChild("PlayerEquipment"))

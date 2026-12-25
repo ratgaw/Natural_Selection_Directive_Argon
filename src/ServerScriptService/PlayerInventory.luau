@@ -1,14 +1,5 @@
 local PlayerInventory = {}
 PlayerInventory.player_inventories = {}
-type inventory_slot_data = {
-	ItemName: string?;
-	ItemID: number?;
-	ItemAmount: number?;
-	StackSize: number?;
-	Equipable: boolean?;
-	Weight: number?;
-	ArmorSlot: number?;
-}
 function PlayerInventory.new_inventory(player)
 	PlayerInventory.player_inventories[player] = {}
 end

@@ -23,7 +23,6 @@ local drop_item_request = ReplicatedStorage:WaitForChild("DropItemRequest")
 local drop_equipped_request = ReplicatedStorage:WaitForChild("DropEquippedRequest")
 local minimap_upgrade_granted = ReplicatedStorage:WaitForChild("MinimapUpgradeGranted")
 -- Grabbing modules for variable use
-local game_data = require(script.Parent.GameData)
 local PlayerInventory = require(script.Parent.PlayerInventory)
 local PlayerEquipment = require(script.Parent.PlayerEquipment)
 local PlayerStats = require(script.Parent.PlayerStats)
@@ -192,7 +191,6 @@ sprint_request.OnServerEvent:Connect(function(player, wantsToSprint)
 end)
 -- Checking equip requests
 equip_request.OnServerEvent:Connect(function(player, item_name)
-	print("Equip request received from", player.Name, "for", item_name)
 	-- Fringe error causing cases
 	if typeof(item_name) ~= "string" then
 		return

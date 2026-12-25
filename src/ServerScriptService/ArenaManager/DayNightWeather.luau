@@ -125,7 +125,7 @@ local function Make_Rain_Follower()
 	part.Anchored = true
 	local emitter = Instance.new("ParticleEmitter")
 	emitter.Name = "Rain"
-	emitter.Texture = "" -- Roblox's default particle sprite -- see the file header note on asset ids.
+	emitter.Texture = "" -- Roblox's default particle sprite
 	emitter.Color = ColorSequence.new(Color3.fromRGB(200, 210, 230))
 	emitter.Size = NumberSequence.new(0.15)
 	emitter.Transparency = NumberSequence.new(0.4)

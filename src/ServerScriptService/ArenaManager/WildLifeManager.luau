@@ -575,16 +575,9 @@ local function Run_Animal_AI(entry)
 							entry.is_provoked = false
 						end
 					else
-						-- Shouldn't happen: infected animals are always frenzied, checked first.
-						if entry.infected then
-							warn("[WildLifeManager]", model.Name, "is INFECTED but fell through to Flee_Tick (conditional/not-provoked branch) — entry.frenzied =", tostring(entry.frenzied))
-						end
 						Flee_Or_Wander(root, entry.stats, entry.ai_state)
 					end
 				else
-					if entry.infected then
-						warn("[WildLifeManager]", model.Name, "is INFECTED but fell through to Flee_Tick (plain-flee branch) — entry.frenzied =", tostring(entry.frenzied))
-					end
 					Flee_Or_Wander(root, entry.stats, entry.ai_state)
 				end
 				Update_Movement_Animation(entry, measured_speed)

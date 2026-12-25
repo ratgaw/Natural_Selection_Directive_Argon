@@ -12,7 +12,7 @@ local REGULAR_CRATE_COUNT = 3
 local NEAR_PLAYER_MIN_DIST = 40
 local NEAR_PLAYER_MAX_DIST = 120
 local BEACON_PER_PLAYERS = 10 -- one beacon crate per this many alive players
-local BEACON_RARITY = "Elite" -- must exist as a key in CrateData.lua — see note below
+local BEACON_RARITY = "Elite" -- must exist as a key in CrateData
 local DROP_HEIGHT = 150 -- studs above ground the crate starts falling from
 local DROP_DURATION = 6 -- seconds to reach the ground
 

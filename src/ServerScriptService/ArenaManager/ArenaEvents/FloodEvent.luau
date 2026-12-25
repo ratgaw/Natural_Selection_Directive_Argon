@@ -13,7 +13,7 @@ local STORM_RISE_START_DELAY = 10 -- seconds of storm (wind/rain/lightning) befo
 local STORM_RISE_DURATION = 80 -- seconds for the water to climb from the map's lowest sampled point to the target level
 local STORM_TAIL = 10 -- seconds the storm keeps going after the rise finishes, rather than cutting out the instant the water stops
 local STORM_DURATION = STORM_RISE_START_DELAY + STORM_RISE_DURATION + STORM_TAIL
-local FLOOD_LEVEL_ABOVE_AVERAGE = 5 -- target water level = average terrain height - 5
+local FLOOD_LEVEL_ABOVE_AVERAGE = 5 -- target water level = average terrain height + this
 -- Target height comes from sampling the current terrain with a grid of
 -- downward terrain-only raycasts.
 local SAMPLE_GRID_SPACING = 100 -- studs between each height sample -- finer = more accurate average, more raycasts (~1400 at the default map radius)

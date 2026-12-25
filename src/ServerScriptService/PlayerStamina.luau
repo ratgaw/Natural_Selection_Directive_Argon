@@ -48,10 +48,6 @@ end
 function PlayerStamina.remove_player(player)
 	PlayerStamina.player_stamina[player] = nil
 end
-function PlayerStamina.get(player)
-	local data = PlayerStamina.player_stamina[player]
-	return data and data.current or 0
-end
 -- Re-sends current/max/regen without changing anything (e.g. after a stat boost).
 function PlayerStamina.notify(player)
 	local data = PlayerStamina.player_stamina[player]
