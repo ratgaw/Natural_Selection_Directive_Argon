@@ -3,7 +3,6 @@ local replicated_storage =  game:GetService("ReplicatedStorage")
 local server_storage = game:GetService("ServerStorage")
 local server_script_service = game:GetService("ServerScriptService")
 local lighting = game:GetService("Lighting")
-local players = game:GetService("Players")
 local collection_service = game:GetService("CollectionService")
 -- Tags ForestFireEvent uses to find plants/rocks (keep its constants in sync).
 -- Declared at file scope because Generate() is at Luau's 200-local limit.
@@ -74,9 +73,6 @@ function StartMatch.Generate(game_data)
 	local scatter_house_list = {brickwork_house, deroofed_house, mattress_house}
 	local warehouse_template = buildings_folder:WaitForChild("Warehouse")
 	local warehouse_list = {warehouse_template}
-	-- Fallback decor; kept out of the road and fill lists.
-	local large_garbage_bin = buildings_folder:WaitForChild("Large Garbage Bin")
-	local garbage_bin_list = {large_garbage_bin}
 	-- Every model in this folder is in rotation automatically.
 	local rubble_folder = buildings_folder:WaitForChild("Rubble/Garbage")
 	local rubble_list = rubble_folder:GetChildren()
@@ -134,13 +130,11 @@ function StartMatch.Generate(game_data)
 	for _, model in ipairs(road_building_list) do BUILDING_METRICS[model] = Measure_Building(model) end
 	for _, model in ipairs(scatter_house_list) do BUILDING_METRICS[model] = Measure_Building(model) end
 	for _, model in ipairs(warehouse_list) do BUILDING_METRICS[model] = Measure_Building(model) end
-	for _, model in ipairs(garbage_bin_list) do BUILDING_METRICS[model] = Measure_Building(model) end
 	-- Measured separately: it isn't in any of the lists above.
 	BUILDING_METRICS[unfinished_structure] = Measure_Building(unfinished_structure)
 	local RUBBLE_METRICS = {}
 	for _, model in ipairs(rubble_list) do RUBBLE_METRICS[model] = Measure_Building(model) end
-	-- Yaw-only corrections, keyed by Name because rubble_list comes from GetChildren().
-	local RUBBLE_FACING_CORRECTION_BY_NAME = {}
+	-- Corrections are keyed by Name because rubble_list comes from GetChildren().
 	-- Tilts a piece lying on its side. If it tips onto an edge instead, use the Z
 	-- axis: CFrame.Angles(0, 0, math.rad(90)).
 	local RUBBLE_TILT_CORRECTION_BY_NAME = {
@@ -152,13 +146,9 @@ function StartMatch.Generate(game_data)
 		Rubble2 = -7,
 		Rubble1 = -0.5,
 	}
-	local RUBBLE_FACING_CORRECTION = {}
 	local RUBBLE_TILT_CORRECTION = {}
 	local RUBBLE_GROUND_CORRECTION = {}
 	for _, model in ipairs(rubble_list) do
-		if RUBBLE_FACING_CORRECTION_BY_NAME[model.Name] then
-			RUBBLE_FACING_CORRECTION[model] = RUBBLE_FACING_CORRECTION_BY_NAME[model.Name]
-		end
 		if RUBBLE_TILT_CORRECTION_BY_NAME[model.Name] then
 			RUBBLE_TILT_CORRECTION[model] = RUBBLE_TILT_CORRECTION_BY_NAME[model.Name]
 		end
@@ -473,8 +463,7 @@ function StartMatch.Generate(game_data)
 	local loot_crate_folder = Instance.new("Folder")
 	loot_crate_folder.Name = "SpawnedLootCrates"
 	loot_crate_folder.Parent = workspace
-	-- Renamed from Spawn_Building_Loot now that it also handles the prop
-	-- scatter below -- "loot" stopped covering what this does.
+	-- Fills a building's markers with crates, floor loot and props.
 	local function Populate_Building(building)
 		local spawned_pos = {}
 		local spawned_count = 0
@@ -517,7 +506,7 @@ function StartMatch.Generate(game_data)
 			["4 Floor Apartment"] = {Min = 2, Max = 5},
 			["2 Floor Apartment"] = {Min = 1, Max = 3},
 			["Abandoned Shop"] = {Min = 0, Max = 1},
-			Warehouse = {Min = 0, Max = 4}, -- unchanged from the old special-case
+			Warehouse = {Min = 0, Max = 4},
 			["Large Garbage Bin"] = {Min = 0, Max = 1},
 			["De-Roofed House"] = {Min = 0, Max = 1},
 			["Brickwork House"] = {Min = 0, Max = 1},
@@ -799,7 +788,7 @@ function StartMatch.Generate(game_data)
 		end
 		return dilated_map, chunk_radius
 	end
-	local function Place_House(house_model, position, rotation_y, is_settlement, scale)
+	local function Place_House(house_model, position, rotation_y, scale)
 		local house = house_model:Clone()
 		Anchor_Model(house)
 		Randomize_Building_Colors(house)
@@ -961,7 +950,7 @@ function StartMatch.Generate(game_data)
 	-- spacing check.
 	local function Spawn_Planned_Settlement_Buildings(buildings)
 		for _, entry in ipairs(buildings) do
-			Place_House(entry.choice, entry.position, entry.rotation, true, entry.scale)
+			Place_House(entry.choice, entry.position, entry.rotation, entry.scale)
 			Record_Building(entry.position, entry.half_length, entry.half_depth, entry.collision_rotation)
 			task.wait()
 		end
@@ -1000,9 +989,9 @@ function StartMatch.Generate(game_data)
 							local metrics = RUBBLE_METRICS[choice]
 							local ground_correction = RUBBLE_GROUND_CORRECTION[choice] or 0
 							local ground_y = ground_result.Position.Y + metrics.pivot_to_bottom - ground_sink_buffer + ground_correction
-							local rotation = math.rad(math.random(0, 359)) + (RUBBLE_FACING_CORRECTION[choice] or 0)
+							local rotation = math.rad(math.random(0, 359))
 							local position = Vector3.new(x, ground_y, z)
-							Place_House(choice, position, rotation, true)
+							Place_House(choice, position, rotation)
 							Record_Building(position, metrics.length / 2, metrics.depth / 2, rotation + metrics.footprint_offset)
 							scatter_wait_counter = scatter_wait_counter + 1
 							if scatter_wait_counter % 20 == 0 then
@@ -1025,7 +1014,6 @@ function StartMatch.Generate(game_data)
 		-- Road placement: pick the row whose center is closest to the zone center, drop
 		-- its buildings, and carve the road there. That leaves an equal gap to the rows
 		-- on either side.
-		local flat_radius_studs = zone.flat_radius * block_size
 		local road_row_index = nil
 		local road_row_distance = math.huge
 		for i, row in ipairs(rows) do
@@ -1098,9 +1086,9 @@ function StartMatch.Generate(game_data)
 						local metrics = RUBBLE_METRICS[choice]
 						local ground_correction = RUBBLE_GROUND_CORRECTION[choice] or 0
 						local ground_y = ground_result.Position.Y + metrics.pivot_to_bottom - ground_sink_buffer + ground_correction
-						local rotation = math.rad(math.random(0, 359)) + (RUBBLE_FACING_CORRECTION[choice] or 0)
+						local rotation = math.rad(math.random(0, 359))
 						local position = Vector3.new(x, ground_y, z)
-						Place_House(choice, position, rotation, true)
+						Place_House(choice, position, rotation)
 						Record_Building(position, metrics.length / 2, metrics.depth / 2, rotation + metrics.footprint_offset)
 						scatter_wait_counter = scatter_wait_counter + 1
 						if scatter_wait_counter % 20 == 0 then
@@ -1179,7 +1167,7 @@ function StartMatch.Generate(game_data)
 		end
 		local spawned = {}
 		for _, entry in ipairs(placements) do
-			local house = Place_House(entry.choice, entry.position, entry.rotation, true)
+			local house = Place_House(entry.choice, entry.position, entry.rotation)
 			local index = Record_Building(entry.position, entry.half_length, entry.half_depth, entry.collision_rotation)
 			table.insert(spawned, {house = house, index = index})
 			task.wait()
@@ -1539,15 +1527,10 @@ function StartMatch.Generate(game_data)
 											dead_clone:PivotTo(CFrame.new(x*block_size, height + ground_offset, z*block_size) * CFrame.Angles(0, math.rad(math.random(0, 360)), 0))
 											dead_clone.Parent = workspace
 										elseif math.random() < (height > 50 and 0.015 or 0.001) then
-											local rock_choice = rock_list[math.random(#rock_list)]
+											local rock_choice = height > 50 and NATURE_MODELS.rock_dark or rock_list[math.random(#rock_list)]
 											local rock = rock_choice:Clone()
 											local rock_scale = math.random(70, 140) / 100
 											rock:ScaleTo(rock_scale)
-											if height > 50 then
-												rock = NATURE_MODELS.rock_dark:Clone()
-												local rock_scale = math.random(70, 140) / 100
-												rock:ScaleTo(rock_scale)
-											end
 											rock:PivotTo(CFrame.new(x*block_size, height, z*block_size) * CFrame.Angles(0, math.rad(math.random(0, 360)), 0))
 											rock.Parent = workspace
 											collection_service:AddTag(rock, LIVE_ROCK_TAG)

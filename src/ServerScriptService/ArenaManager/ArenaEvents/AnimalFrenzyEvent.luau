@@ -58,16 +58,13 @@ local function Clear_Vegetation_Near(position)
 	overlap_params.FilterType = Enum.RaycastFilterType.Exclude
 	overlap_params.FilterDescendantsInstances = {}
 	local removed = {}
-	local removed_count = 0
 	for _, part in ipairs(workspace:GetPartBoundsInRadius(position, CLEAR_VEGETATION_RADIUS, overlap_params)) do
 		local plant_or_tree = Find_Tagged_Ancestor(part, LIVE_TREE_TAG) or Find_Tagged_Ancestor(part, LIVE_PLANT_TAG)
 		if plant_or_tree and not removed[plant_or_tree] then
 			removed[plant_or_tree] = true
-			removed_count += 1
 			plant_or_tree:Destroy()
 		end
 	end
-	return removed_count
 end
 -- Usually near a settlement, sometimes anywhere -- where players are likely
 -- to pass.

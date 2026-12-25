@@ -146,26 +146,18 @@ local CHAR_COLOR = Color3.fromRGB(18, 16, 15)
 -- Recolors every part under root. A SurfaceAppearance makes a MeshPart ignore
 -- .Color, so it's removed first; Decals/Textures get tinted too.
 local function Char_Parts(root, color)
-	local surface_appearances_removed = 0
-	local base_parts_colored = 0
-	local decals_tinted = 0
 	for _, descendant in ipairs(root:GetDescendants()) do
 		if descendant:IsA("SurfaceAppearance") then
 			descendant:Destroy()
-			surface_appearances_removed += 1
 		elseif descendant:IsA("BasePart") then
 			descendant.Color = color
-			base_parts_colored += 1
 		elseif descendant:IsA("Decal") or descendant:IsA("Texture") then
 			descendant.Color3 = color
-			decals_tinted += 1
 		end
 	end
 	if root:IsA("BasePart") then
 		root.Color = color
-		base_parts_colored += 1
 	end
-	return surface_appearances_removed, base_parts_colored, decals_tinted
 end
 
 local function Char_Tree(tree_model)
@@ -220,22 +212,19 @@ local function Remove_Plants_In_Region(center, size)
 	overlap_params.FilterType = Enum.RaycastFilterType.Exclude
 	overlap_params.FilterDescendantsInstances = {}
 	local removed_plants = {}
-	local removed_count = 0
 	for _, part in ipairs(workspace:GetPartBoundsInBox(CFrame.new(center), size, overlap_params)) do
 		local plant = Find_Tagged_Ancestor(part, LIVE_PLANT_TAG)
 		if plant and not removed_plants[plant] then
 			removed_plants[plant] = true
-			removed_count += 1
 			plant:Destroy()
 		end
 	end
-	return removed_count
 end
 
 -- Scorched rocks get a random gray-to-black shade (floor raised to avoid
 -- near-black).
 local ROCK_CHAR_MIN_BRIGHTNESS = 45 -- darkest allowed shade
-local ROCK_CHAR_MAX_BRIGHTNESS = 70 -- lighter gray ceiling, unchanged
+local ROCK_CHAR_MAX_BRIGHTNESS = 70 -- lightest allowed shade
 local function Random_Rock_Char_Color()
 	local brightness = math.random(ROCK_CHAR_MIN_BRIGHTNESS, ROCK_CHAR_MAX_BRIGHTNESS)
 	return Color3.fromRGB(brightness, brightness, brightness)
@@ -252,7 +241,6 @@ local function Char_Rocks_In_Region(center, size)
 	local overlap_params = OverlapParams.new()
 	overlap_params.FilterType = Enum.RaycastFilterType.Exclude
 	overlap_params.FilterDescendantsInstances = {}
-	local charred_count = 0
 	local seen_rocks = {}
 	for _, part in ipairs(workspace:GetPartBoundsInBox(CFrame.new(center), size, overlap_params)) do
 		local rock = Find_Tagged_Ancestor(part, LIVE_ROCK_TAG)
@@ -261,11 +249,9 @@ local function Char_Rocks_In_Region(center, size)
 			if not rock:GetAttribute("Scorched") then
 				rock:SetAttribute("Scorched", true)
 				Char_Rock(rock)
-				charred_count += 1
 			end
 		end
 	end
-	return charred_count
 end
 
 -- Random point inside the scorch footprint, with its own ground raycast
