@@ -9,6 +9,9 @@ local ItemData = require(ReplicatedStorage:WaitForChild("ItemData"))
 -- (SwingConeTelegraph.client). Sends the swing track's Length so the cone lasts
 -- exactly as long as the animation.
 local swing_telegraph_event = ReplicatedStorage:WaitForChild("SwingTelegraph")
+-- Shows/hides the drawing player's ground aim indicator (BowAimIndicator.client).
+-- Sent with a table of draw stats when a draw starts, and with nil when it ends.
+local draw_telegraph_event = ReplicatedStorage:WaitForChild("DrawTelegraph")
 local server_script = game:GetService("ServerScriptService")
 local PlayerStamina = require(server_script:WaitForChild("PlayerStamina"))
 local PlayerEquipment = require(server_script:WaitForChild("PlayerEquipment"))
@@ -219,11 +222,12 @@ end
 -- Draw fraction = time held / MaxDrawTime (max 1); damage, range, speed and
 -- accuracy all scale with it (see Fire_Projectile).
 -- Visuals are procedural, since animations can't resize parts:
--- - "stretch" (bow): strings span from fixed tip Attachments on the bow to a
---   draw point that slides from the nock toward the drawing hand.
+-- - "stretch" (bow): each string keeps its modeled look at rest, then swings and
+--   stretches from its fixed tip Attachment to a draw point that slides from the
+--   nock toward the drawing hand.
 -- - "spin" (sling): the pouch/cord assembly orbits the hand, speeding up with
 --   the draw.
--- Tracked parts must not be welded inside the model; Strip_Rigid_Constraints
+-- Tracked parts must not be welded inside the model in Studio; Strip_Rigid_Constraints
 -- removes any such weld at equip time.
 local function Find_Equipped_Weapon_Model(character, weapon_model_name)
 	return character:FindFirstChild(weapon_model_name, true)
@@ -286,41 +290,59 @@ local function Get_Long_Axis(size)
 	end
 	return "Z"
 end
-local function Set_Long_Axis_Size(rest_size, new_length)
-	local long_axis = Get_Long_Axis(rest_size)
-	if long_axis == "X" then
-		return Vector3.new(new_length, rest_size.Y, rest_size.Z)
-	elseif long_axis == "Y" then
-		return Vector3.new(rest_size.X, new_length, rest_size.Z)
+-- Smallest rotation that turns from_direction into to_direction.
+local function Rotation_Between(from_direction, to_direction)
+	local axis = from_direction:Cross(to_direction)
+	if axis.Magnitude < 1e-5 then
+		return CFrame.new()
 	end
-	return Vector3.new(rest_size.X, rest_size.Y, new_length)
+	return CFrame.fromAxisAngle(axis.Unit, math.acos(math.clamp(from_direction:Dot(to_direction), -1, 1)))
 end
--- CFrame spanning point_a to point_b with rest_size's longest axis along that
--- line. up_hint only keeps the string from twisting frame to frame.
-local function Build_Beam_CFrame(point_a, point_b, up_hint, rest_size)
-	local delta = point_b - point_a
-	local length = delta.Magnitude
-	local direction = length > 1e-4 and (delta / length) or Vector3.new(0, 1, 0)
-	local midpoint = (point_a + point_b) / 2
-	local right = direction:Cross(up_hint)
-	if right.Magnitude < 1e-4 then
-		right = direction:Cross(Vector3.new(1, 0, 0))
+-- Welds a tracked part to the pivot. Moving it through the weld's C0 (instead of
+-- anchoring it and setting CFrame) keeps it attached on every client, so it can't
+-- trail behind a moving player.
+local function Weld_To_Pivot(pivot_part, part)
+	local weld = Instance.new("Weld")
+	weld.Name = "TrackedPartWeld"
+	weld.Part0 = pivot_part
+	weld.Part1 = part
+	weld.C0 = pivot_part.CFrame:ToObjectSpace(part.CFrame)
+	weld.Parent = pivot_part
+	part.Massless = true
+	part.CanCollide = false
+	part.Anchored = false
+	return weld
+end
+-- How each string sits on the undrawn bow, relative to the Bow part. Read from the
+-- ServerStorage template so it's right even if the bow is set up again mid-draw.
+-- Nothing is assumed about which way the mesh points inside its own bounding box.
+local function Capture_String_Rest(weapon_model_name, bow_data)
+	local template = PlayerEquipment.find_weapon_template(weapon_model_name)
+	local bow_part = template and template:FindFirstChild(bow_data.BowPart)
+	local nock = bow_part and bow_part:FindFirstChild(bow_data.NockRestAttachment)
+	local rest_info = {}
+	if not nock then
+		return rest_info
 	end
-	if right.Magnitude < 1e-4 then
-		right = direction:Cross(Vector3.new(0, 0, 1))
+	for tracked_name, attachment_name in pairs(bow_data.StringTipAttachment) do
+		local part = template:FindFirstChild(tracked_name)
+		local tip = bow_part:FindFirstChild(attachment_name)
+		if part and tip and (nock.Position - tip.Position).Magnitude > 1e-3 then
+			local tip_to_nock = nock.Position - tip.Position
+			local rest_cframe = bow_part.CFrame:ToObjectSpace(part.CFrame)
+			rest_info[tracked_name] = {
+				size = part.Size,
+				rotation = rest_cframe.Rotation,
+				offset_from_tip = rest_cframe.Position - tip.Position,
+				direction = tip_to_nock.Unit,
+				length = tip_to_nock.Magnitude,
+			}
+			local box_axis = rest_cframe:VectorToWorldSpace(Vector3.FromAxis(Enum.Axis[Get_Long_Axis(part.Size)]))
+			local skew = math.deg(math.acos(math.clamp(math.abs(box_axis:Dot(tip_to_nock.Unit)), 0, 1)))
+			print(("[BowDebug] %s %s: size %s, box is %.0f degrees off the tip-to-nock line, center is %.2f studs from that line's middle"):format(weapon_model_name, tracked_name, tostring(part.Size), skew, (rest_cframe.Position - (tip.Position + nock.Position) / 2).Magnitude)) -- temporary, remove once confirmed
+		end
 	end
-	right = right.Unit
-	local up = right:Cross(direction).Unit
-	local long_axis = Get_Long_Axis(rest_size)
-	local cframe
-	if long_axis == "X" then
-		cframe = CFrame.fromMatrix(midpoint, direction, up, right)
-	elseif long_axis == "Y" then
-		cframe = CFrame.fromMatrix(midpoint, right, direction, up)
-	else
-		cframe = CFrame.fromMatrix(midpoint, up, right, direction)
-	end
-	return cframe, length
+	return rest_info
 end
 -- Local offset from the arrow's center to its nock end: the long axis, with the
 -- sign picked by whichever end is nearer the nock Attachment. Nil if either
@@ -365,17 +387,41 @@ local function Spawn_Draw_Arrow(bow_model, pivot_part, bow_data)
 			instance:Destroy()
 		end
 	end
-	projectile_part.Parent = bow_model
 	-- Temporary position; the follow loop places it at the nock before the next frame.
 	projectile_part.CFrame = pivot_part.CFrame
+	projectile_part.Parent = bow_model
 	return projectile_part
 end
 local active_bow_draws = {} -- [player] = per-player draw state, created by Setup_Bow
 local bow_follow_connections = {} -- [player] = Heartbeat connection positioning the tracked parts while equipped
+-- Removes the arrow spawned for the current draw, if any.
+local function Remove_Temporary_Arrow(draw_state)
+	if not draw_state.projectile_is_temporary then
+		return
+	end
+	if draw_state.projectile_weld then
+		draw_state.projectile_weld:Destroy()
+	end
+	if draw_state.projectile_part then
+		draw_state.projectile_part:Destroy()
+	end
+	draw_state.projectile_weld = nil
+	draw_state.projectile_part = nil
+	draw_state.arrow_local_offset = nil
+	draw_state.projectile_is_temporary = false
+end
 local function Teardown_Bow(player)
 	if bow_follow_connections[player] then
 		bow_follow_connections[player]:Disconnect()
 		bow_follow_connections[player] = nil
+	end
+	local draw_state = active_bow_draws[player]
+	if draw_state then
+		-- The weapon changed (or the player left) mid-draw.
+		if draw_state.drawing then
+			draw_telegraph_event:FireClient(player, nil)
+		end
+		Remove_Temporary_Arrow(draw_state)
 	end
 	active_bow_draws[player] = nil
 end
@@ -446,9 +492,15 @@ local function Setup_Bow(player, character, weapon_model_name, bow_data)
 		end
 	end
 	-- Attach_Weapon unanchors every part. Tracked parts lost their internal welds
-	-- above, so anchor them; only this loop moves them. The pivot keeps its hand weld.
-	for _, tracked_part in pairs(tracked_parts) do
-		tracked_part.Anchored = true
+	-- above: "spin" parts are anchored and moved by CFrame, "stretch" parts are welded
+	-- to the pivot and moved by the weld's C0. The pivot keeps its hand weld.
+	local tracked_welds = {}
+	for tracked_name, tracked_part in pairs(tracked_parts) do
+		if bow_data.VisualStyle == "spin" then
+			tracked_part.Anchored = true
+		else
+			tracked_welds[tracked_name] = Weld_To_Pivot(pivot_part, tracked_part)
+		end
 	end
 	-- rest_pose is used by "spin" weapons only.
 	local rest_pose = Capture_Pose_Relative_To(pivot_part, tracked_parts)
@@ -481,16 +533,7 @@ local function Setup_Bow(player, character, weapon_model_name, bow_data)
 			warn("[PlayerCombat] no LeftHand found on " .. player.Name .. "'s character -- the draw won't have anywhere live to track for '" .. weapon_model_name .. "'")
 		end
 	end
-	-- Each string's rest Size, captured once; only its long axis changes per frame.
-	local string_rest_info = {}
-	if string_tip_attachments then
-		for tracked_name in pairs(string_tip_attachments) do
-			local part = tracked_parts[tracked_name]
-			if part then
-				string_rest_info[tracked_name] = part.Size
-			end
-		end
-	end
+	local string_rest_info = string_tip_attachments and Capture_String_Rest(weapon_model_name, bow_data) or {}
 	-- Only set for a weapon that carries its own arrow at equip time;
 	-- draw-spawned arrows compute this in start_draw.
 	local arrow_local_offset = Compute_Arrow_Local_Offset(projectile_part, nock_rest_attachment)
@@ -534,35 +577,39 @@ local function Setup_Bow(player, character, weapon_model_name, bow_data)
 			end
 		elseif nock_rest_attachment then
 			-- draw_point is shared by both strings and the arrow's nock: the nock Attachment
-			-- at rest, sliding toward the drawing hand as the fraction rises.
-			local draw_point = nock_rest_attachment.WorldPosition
+			-- at rest, sliding toward the drawing hand as the fraction rises. Everything
+			-- here is relative to pivot_part, since it feeds the welds' C0.
+			local draw_point = nock_rest_attachment.Position
 			if draw_hand and draw_hand.Parent then
-				draw_point = draw_point:Lerp(draw_hand.Position, fraction)
+				draw_point = draw_point:Lerp(pivot_part.CFrame:PointToObjectSpace(draw_hand.Position), fraction)
 			end
 			if string_tip_attachments then
-				local up_hint = nock_rest_attachment.WorldCFrame.UpVector
 				for tracked_name, tip_attachment in pairs(string_tip_attachments) do
 					local part = tracked_parts[tracked_name]
-					local rest_size = string_rest_info[tracked_name]
-					if part and rest_size and part.Parent and tip_attachment.Parent then
-						local new_cframe, length = Build_Beam_CFrame(tip_attachment.WorldPosition, draw_point, up_hint, rest_size)
-						part.CFrame = new_cframe
-						part.Size = Set_Long_Axis_Size(rest_size, length)
+					local weld = tracked_welds[tracked_name]
+					local rest = string_rest_info[tracked_name]
+					local tip_to_draw = draw_point - tip_attachment.Position
+					if part and weld and rest and part.Parent and tip_to_draw.Magnitude > 1e-3 then
+						-- Swing and scale the resting string about its tip so its other end lands on
+						-- draw_point.
+						local stretch = tip_to_draw.Magnitude / rest.length
+						local swing = Rotation_Between(rest.direction, tip_to_draw.Unit)
+						part.Size = rest.size * stretch
+						weld.C0 = CFrame.new(tip_attachment.Position + swing * (rest.offset_from_tip * stretch)) * swing * rest.rotation
 					end
 				end
 			end
 			-- Read from draw_state each frame: a draw-spawned arrow is a new Instance each draw.
-			local live_projectile_part = draw_state and draw_state.projectile_part
-			local live_arrow_local_offset = draw_state and draw_state.arrow_local_offset
-			if live_projectile_part and live_arrow_local_offset and live_projectile_part.Parent then
+			if draw_state and draw_state.projectile_weld and draw_state.arrow_local_offset then
 				-- Arrow keeps the nock Attachment's rotation and only slides back with the string.
-				live_projectile_part.CFrame = CFrame.new(draw_point) * nock_rest_attachment.WorldCFrame.Rotation * CFrame.new(-live_arrow_local_offset)
+				draw_state.projectile_weld.C0 = CFrame.new(draw_point) * nock_rest_attachment.CFrame.Rotation * CFrame.new(-draw_state.arrow_local_offset)
 			end
 		end
 	end)
 	active_bow_draws[player] = {
 		pivot_part = pivot_part,
 		projectile_part = projectile_part,
+		projectile_weld = tracked_welds[bow_data.ProjectilePart],
 		arrow_local_offset = arrow_local_offset,
 		nock_rest_attachment = nock_rest_attachment,
 		projectile_is_temporary = false, -- true only for an arrow spawned by start_draw
@@ -713,6 +760,7 @@ function PlayerCombat.start_draw(player)
 			if spawned_arrow then
 				draw_state.projectile_part = spawned_arrow
 				draw_state.arrow_local_offset = Compute_Arrow_Local_Offset(spawned_arrow, draw_state.nock_rest_attachment)
+				draw_state.projectile_weld = Weld_To_Pivot(draw_state.pivot_part, spawned_arrow)
 				draw_state.projectile_is_temporary = true
 			end
 		end
@@ -731,6 +779,15 @@ function PlayerCombat.start_draw(player)
 			draw_state.fire_track_held = false
 		end
 	end
+	-- Range and accuracy both improve over MaxDrawTime; the client animates that itself.
+	draw_telegraph_event:FireClient(player, {
+		MaxDrawTime = bow_data.MaxDrawTime,
+		MinRange = bow_data.MinRange,
+		MaxRange = bow_data.MaxRange,
+		MinConeAngle = bow_data.MinConeAngle,
+		MaxConeAngle = bow_data.MaxConeAngle,
+	})
+	print(("[BowDebug] %s: draw started with %s"):format(player.Name, tostring(weapon_data.WeaponModel))) -- temporary, remove once confirmed
 	return true
 end
 function PlayerCombat.release_draw(player)
@@ -739,6 +796,7 @@ function PlayerCombat.release_draw(player)
 		return false, "not drawing"
 	end
 	draw_state.drawing = false
+	draw_telegraph_event:FireClient(player, nil)
 	local bow_data = draw_state.bow_data
 	local fraction = math.clamp((os.clock() - draw_state.draw_start_time) / bow_data.MaxDrawTime, 0, 1)
 	local character = player.Character
@@ -747,18 +805,14 @@ function PlayerCombat.release_draw(player)
 		Fire_Projectile(player, character, root, bow_data, draw_state.projectile_part, fraction)
 	end
 	-- The fired shot is a separate clone, so remove the temporary nocked arrow now.
-	if draw_state.projectile_is_temporary and draw_state.projectile_part then
-		draw_state.projectile_part:Destroy()
-		draw_state.projectile_part = nil
-		draw_state.arrow_local_offset = nil
-		draw_state.projectile_is_temporary = false
-	end
+	Remove_Temporary_Arrow(draw_state)
 	-- Unfreeze the draw clip (it may be held on its last frame) and let it finish.
 	if draw_state.fire_track then
 		draw_state.fire_track:AdjustSpeed(1)
 		draw_state.fire_track = nil
 		draw_state.fire_track_held = nil
 	end
+	print(("[BowDebug] %s: released at %.0f%% draw"):format(player.Name, fraction * 100)) -- temporary, remove once confirmed
 	return true, fraction
 end
 -- Default walk/run tracks blend continuously over a speed range, so instead of
